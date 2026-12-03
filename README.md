@@ -3,7 +3,7 @@
 Code for the paper
 
 > **Beyond Accuracy: Calibration-Aware Importance Estimation for Structured Pruning**
-> Pallavi Mitra, Felix Biessmann. *Under review at Neural Networks.*
+
 
 Structured pruning usually decides which channels to remove based on accuracy alone, which can leave the pruned network poorly calibrated. We add a differentiable calibration objective (soft-binned ECE, SB-ECE) to the loss from which unit importance is estimated, so that calibration influences both **which units are removed** and **how the pruned network is fine-tuned**. The method is built on the gated, gradient-based pruning framework of Gate Decorator.
 
