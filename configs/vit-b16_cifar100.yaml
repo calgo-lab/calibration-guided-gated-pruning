@@ -1,0 +1,63 @@
+# ViT-B/16 on CIFAR-100
+arch: vit-b16
+dataset: cifar100
+num_classes: 100
+data_root: ./data
+seeds: [0, 1, 2]
+val_size: 5000                    # held out of the training set, drawn once per seed
+
+data:
+  image_size: 224                 # 32x32 images upsampled after augmentation
+  augment: [random_crop_pad4, hflip]
+
+dense:                            # Sec. 4.5: fine-tune pretrained ViT on CIFAR
+  pretrained: timm
+  weights: vit_base_patch16_224   # ImageNet-21k pretrained, fine-tuned on ImageNet-1k
+  epochs: 10
+  optimizer: sgd
+  momentum: 0.9
+  batch_size: 128
+  lr: 0.01
+  warmup_epochs: 1
+  schedule: cosine
+  weight_decay: 0.0
+  grad_clip: 1.0
+
+prune:                            # Sec. 4.6, Tick-Tock (GD and ours)
+  flop_targets: [10, 30, 50, 70, 80]
+  units: [mlp_hidden, attn_input, mlp_input, classifier_input]
+  tick_lr: 1.0e-3
+  tick_prune_frac: 0.002          # TODO: check 0.2% vs 1%
+  min_keep_frac: 0.10
+  tock_every: 10
+  tock_epochs: 10
+  tock_lr: [1.0e-3, 1.0e-2, 1.0e-3]
+  lambda_sparsity: 1.0e-3
+
+ns: null                          # not applicable (no BN scaling factors)
+
+calibration:                      # Sec. 3.2 / 4.6
+  beta_grid: [0.1, 0.5, 1.0]
+  beta_selection:                 # chosen per FLOP target on the validation split (Sec. 4.6)
+    seed: 0                       # first seed only; selected beta reused for all seeds
+    acc_tolerance_pp: 0.5         # within 0.5 pp of GD validation accuracy
+    criterion: lowest_val_ece     # fallback: most accurate beta
+  sbece_bins: 15
+  sbece_tau: 0.01
+  sbece_p: 2
+  val_batch_size: 32
+
+finetune:                         # recovery, identical for all methods
+  epochs: [10, 2]
+  lr: [1.0e-3, 1.0e-2, 1.0e-3]
+  optimizer: sgd
+  momentum: 0.9
+  batch_size: 128
+  weight_decay: 0.0
+  grad_clip: 1.0
+
+posthoc:
+  fit_on: testcv
+  cv_seed: 12345
+  ir: one_vs_rest
+  ece_bins: 15

@@ -1,0 +1,63 @@
+# ResNet-50 on ImageNet (ILSVRC-2012)
+arch: resnet50
+dataset: imagenet
+num_classes: 1000
+data_root: /path/to/imagenet      # folder with train/ and val/; official val = test set
+seeds: [0]                        # single run; uncertainty via bootstrap
+val_per_class: 10                 # held out of the training set (10,000 images)
+
+data:
+  image_size: 224
+  augment: [random_resized_crop, hflip]   # standard torchvision ImageNet pipeline
+  eval_resize: 256
+  eval_crop: 224
+
+dense:                            # Sec. 4.5: public weights, no training
+  pretrained: torchvision
+  weights: IMAGENET1K_V1          # published top-1 76.13%; 75.23% under our pipeline
+
+prune:                            # Sec. 4.6, Tick-Tock (GD and ours)
+  flop_targets: [30, 50, 70]
+  train_subset_frac: 0.10         # Ticks and Tocks use a fixed 10% subset of the training images
+  tick_lr: 1.0e-3
+  tick_prune_frac: null           # TODO: fill
+  min_keep_frac: 0.10
+  tock_every: 10
+  tock_epochs: null               # TODO: fill
+  tock_lr: [1.0e-3, 1.0e-2, 1.0e-3]
+  lambda_sparsity: 1.0e-3
+
+ns:                               # Network Slimming baseline
+  sparsity_epochs: 1
+  s: 1.0e-5
+
+calibration:                      # Sec. 3.2 / 4.6
+  beta_grid: [0.1, 0.5, 1.0]
+  beta_selection:                 # chosen per FLOP target on the validation split (Sec. 4.6)
+    seed: 0                       # first seed only; selected beta reused for all seeds
+    acc_tolerance_pp: 0.5         # within 0.5 pp of GD validation accuracy
+    criterion: lowest_val_ece     # fallback: most accurate beta
+  sbece_bins: 15
+  sbece_tau: 0.01
+  sbece_p: 2
+  val_batch_size: 128
+
+finetune:                         # recovery, identical for all methods
+  epochs: [8, 2]
+  lr: [1.0e-3, 1.0e-2, 1.0e-3]
+  optimizer: sgd
+  momentum: 0.9
+  batch_size: 128
+  weight_decay: 1.0e-4
+
+posthoc:
+  fit_on: testcv
+  cv_seed: 12345
+  ir: one_vs_rest                 # TODO: check, bootstrap script used top-label
+  ece_bins: 15
+
+bootstrap:                        # paired bootstrap over test images
+  n_resamples: 1000
+  seed: 0
+  ci: 0.95
+  reference: [gd, ns]

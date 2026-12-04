@@ -1,0 +1,61 @@
+# WideResNet-28-10 on CIFAR-10
+arch: wrn28-10
+dataset: cifar10
+num_classes: 10
+data_root: ./data
+seeds: [0, 1, 2]
+val_size: 5000                    # held out of the training set, drawn once per seed
+
+data:
+  image_size: 32
+  augment: [random_crop_pad4, hflip]
+
+dense:                            # Sec. 4.5, following Zagoruyko & Komodakis
+  epochs: 200
+  optimizer: sgd
+  momentum: 0.9
+  nesterov: true
+  batch_size: 128
+  lr: 0.1
+  lr_milestones: [60, 120, 160]
+  lr_gamma: 0.2
+  weight_decay: 5.0e-4
+
+prune:                            # Sec. 4.6, Tick-Tock (GD and ours)
+  flop_targets: [10, 30, 50, 70, 90]
+  tick_lr: 1.0e-3
+  tick_prune_frac: 0.002          # TODO: check 0.2% vs 1%
+  min_keep_frac: 0.10
+  tock_every: 10
+  tock_epochs: 10
+  tock_lr: [1.0e-3, 1.0e-2, 1.0e-3]   # one-cycle
+  lambda_sparsity: 1.0e-3
+
+ns:                               # Network Slimming baseline
+  sparsity_epochs: 40
+  s: 1.0e-5
+
+calibration:                      # Sec. 3.2 / 4.6
+  beta_grid: [0.1, 0.5, 1.0]
+  beta_selection:                 # chosen per FLOP target on the validation split (Sec. 4.6)
+    seed: 0                       # first seed only; selected beta reused for all seeds
+    acc_tolerance_pp: 0.5         # within 0.5 pp of GD validation accuracy
+    criterion: lowest_val_ece     # fallback: most accurate beta
+  sbece_bins: 15
+  sbece_tau: 0.01
+  sbece_p: 2
+  val_batch_size: 128
+
+finetune:                         # recovery, identical for all methods
+  epochs: [40, 10]
+  lr: [1.0e-3, 1.0e-2, 1.0e-3]
+  optimizer: sgd
+  momentum: 0.9
+  batch_size: 64
+  weight_decay: 5.0e-4
+
+posthoc:
+  fit_on: testcv
+  cv_seed: 12345
+  ir: one_vs_rest
+  ece_bins: 15
