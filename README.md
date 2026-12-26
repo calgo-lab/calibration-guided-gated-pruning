@@ -14,7 +14,7 @@ Structured pruning usually decides which units to remove based on accuracy alone
 | ResNet-56         | CIFAR-10, CIFAR-100   | internal channels of each basic block                       |
 | WideResNet-28-10  | CIFAR-10, CIFAR-100   | internal + block-input channels, classifier inputs          |
 | ResNet-50         | ImageNet              | internal channels of each bottleneck block                  |
-| ViT-B/16          | CIFAR-10, CIFAR-100   | MLP neurons, attention/MLP branch inputs, classifier inputs |
+| ViT-B/16, ViT-L/16 | CIFAR-10, CIFAR-100  | MLP neurons, attention/MLP branch inputs, classifier inputs |
 
 Methods: **Ours** (calibration-aware selection and recovery), **Gate Decorator (GD)**, and **Network Slimming (NS)**, plus the ablation variants (GD / NS with calibration-aware recovery, ours without calibration-aware recovery).
 
@@ -24,7 +24,7 @@ Methods: **Ours** (calibration-aware selection and recovery), **Gate Decorator (
 resnet56/    ResNet-56 on CIFAR-10/100
 wrn/         WideResNet-28-10 on CIFAR-10/100
 resnet50/    ResNet-50 on ImageNet
-vit/         ViT-B/16 on CIFAR-10/100
+vit/         ViT-B/16 and ViT-L/16 on CIFAR-10/100
 analysis/    significance tests and plots (model-independent)
 configs/     hyperparameters of every setup
 ```
@@ -70,7 +70,53 @@ All methods start from the same dense model. In each model folder, the stages ar
 
 ResNet-50 on ImageNet uses the public torchvision weights as the dense model, so stage 1 is skipped (`resnet50/`).
 
-Example: post-hoc recalibration and results for one dataset
+### ViT-L/16
+
+ViT-L/16 uses the same scripts as ViT-B/16. Only the dense model needs `--arch large`; the later stages read the architecture from the checkpoint. Keep the runs in `runs/vitl_*`, where `vit_compare.py --model large` expects them. Example for CIFAR-10, seed 0 (for CIFAR-100, replace `cifar10` with `cifar100` everywhere):
+
+```bash
+cd vit
+# 1. dense model
+python vit_train_dense.py --arch large --dataset cifar10 --seed 0 --out runs/vitl_dense
+
+# 2. pruning: GD, and ours for every beta of the grid
+D=runs/vitl_dense/cifar10_vit-large_seed0.pt
+python vit_gd_prune.py --dense $D --out runs/vitl_prune/cifar10/gd_seed0
+for b in 0.1 0.5 1.0; do
+  python vit_gd_prune.py --dense $D --beta-sel $b --out runs/vitl_prune/cifar10/ours_b${b}_seed0
+done
+
+# 3. selection of beta per FLOP target (seed 0, validation split)
+python vit_select_from_ckpts.py --prune-dir runs/vitl_prune/cifar10 --levels 10 30 50 70 80
+
+# 4. recovery, e.g. 30% FLOP reduction with beta = 1.0
+python vit_finetune.py --ckpt runs/vitl_prune/cifar10/gd_seed0/pruned_flops30.pt \
+    --out runs/vitl_ft/cifar10/gd_seed0/f30_brec0
+python vit_finetune.py --ckpt runs/vitl_prune/cifar10/ours_b1.0_seed0/pruned_flops30.pt \
+    --beta-rec 1.0 --cal-from-val --cal-batch 32 \
+    --out runs/vitl_ft/cifar10/ours_b1.0_seed0/f30_brec1.0_calval
+
+# 5.-6. post-hoc recalibration and results table
+python posthoc_eval.py --root runs/vitl_ft/cifar10 --fit-on testcv
+python posthoc_eval.py --dense runs/vitl_dense/cifar10_vit-large_seed*.pt --fit-on testcv
+python vit_compare.py --model large --dataset cifar10 --seeds 0
+```
+
+The ablation and overlap scripts take the ViT-L folders as arguments:
+
+```bash
+python vit_ablation.py --dataset cifar10 --level 30 --beta 1.0 \
+    --ft-root runs/vitl_ft --ab-root runs/vitl_ablation --arch vitl
+python rq3_overlap.py --dataset cifar10 --levels 30 --prune-root runs/vitl_prune --arch vitl
+```
+
+The operating point is 30% FLOP reduction on CIFAR-10 and 10% on CIFAR-100 (`--level` / `--levels`).
+
+Activation checkpointing is switched on automatically for ViT-L/16, so that batch size 128 fits on a 32 GB GPU (`VIT_GRAD_CKPT=0` turns it off). If the fused attention kernel fails on an older GPU, set `VIT_SDPA=0` to use plain attention.
+
+### Post-hoc recalibration and results
+
+Example for one dataset
 
 ```bash
 cd wrn
