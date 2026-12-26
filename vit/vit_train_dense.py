@@ -1,6 +1,9 @@
 """
-Shared dense ViT per seed: fine-tune the ImageNet-pretrained ViT-B/16 (default) on
-CIFAR at 224x224. GD and Ours both start from this file.
+Shared dense ViT per seed: fine-tune the ImageNet-pretrained ViT-B/16 (default) or
+ViT-L/16 (--arch large) on CIFAR at 224x224. GD and Ours both start from this file.
+
+  python vit_train_dense.py --arch large --dataset cifar10 --seed 0 --out runs/vitl_dense
+  -> runs/vitl_dense/cifar10_vit-large_seed0.pt
 
   python vit_train_dense.py --dataset cifar10 --seed 0 --out runs/vit_dense
   -> runs/vit_dense/cifar10_vit-base_seed0.pt (+ _metrics.json)
@@ -22,7 +25,7 @@ from vit import vit_from_timm, get_vit_loaders, vit_count_macs, amp_ctx
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arch", default="base", choices=["base", "small", "tiny"])
+    ap.add_argument("--arch", default="base", choices=["large", "base", "small", "tiny"])
     ap.add_argument("--dataset", default="cifar10", choices=["cifar10", "cifar100"])
     ap.add_argument("--data", default="./data", help="ViT-only data folder (downloaded here on first use)")
     ap.add_argument("--source", default="hf", choices=["hf", "torchvision"])

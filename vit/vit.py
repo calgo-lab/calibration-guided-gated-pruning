@@ -17,16 +17,25 @@ computed over all D dims, then the selected dims are kept and
 The same tensors are reused; only the meaning of the bias changes.
 
 Pretrained weights from timm (state-dict names match timm):
+  large -> vit_large_patch16_224  (D=1024, 24 blocks, 16 heads, MLP 4096)
   base  -> vit_base_patch16_224   (D=768, 12 heads, MLP 3072)
+
+Activation checkpointing (recompute each block in the backward pass) is switched on
+automatically for D >= 1024 (ViT-L), so ViT-L trains with the same batch size (128) as
+ViT-B on a 32 GB V100 (~1.3x compute). Override: environment VIT_GRAD_CKPT=0 / 1.
+VIT_SDPA=0 uses plain attention (softmax(QK^T)V) instead of torch's fused
+scaled_dot_product_attention (same result; for CUDA kernel errors on older GPUs/torch).
   small -> deit_small_patch16_224 (D=384, 6 heads, MLP 1536)
   tiny  -> deit_tiny_patch16_224  (D=192, 3 heads, MLP 768)
 """
 import math
+import os
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torchvision.transforms as T
+from torch.utils.checkpoint import checkpoint
 from torch.utils.data import DataLoader, Subset
 
 from common import _load_splits, _worker_init
@@ -34,6 +43,7 @@ from common import _load_splits, _worker_init
 IMAGENET_MEAN, IMAGENET_STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
 ARCHS = {
+    "large": ("vit_large_patch16_224", dict(dim=1024, depth=24, heads=16, mlp=4096)),
     "base": ("vit_base_patch16_224", dict(dim=768, depth=12, heads=12, mlp=3072)),
     "small": ("deit_small_patch16_224", dict(dim=384, depth=12, heads=6, mlp=1536)),
     "tiny": ("deit_tiny_patch16_224", dict(dim=192, depth=12, heads=3, mlp=768)),
@@ -132,7 +142,7 @@ class Attention(nn.Module):
         B, N, _ = x.shape
         hd = self.dim // self.heads
         q, k, v = self.qkv(x).reshape(B, N, 3, self.heads, hd).permute(2, 0, 3, 1, 4)
-        if hasattr(F, "scaled_dot_product_attention"):
+        if hasattr(F, "scaled_dot_product_attention") and os.environ.get("VIT_SDPA", "1") != "0":
             out = F.scaled_dot_product_attention(q, k, v)
         else:
             a = (q @ k.transpose(-2, -1)) * hd ** -0.5
@@ -203,6 +213,8 @@ class ViT(nn.Module):
         nn.init.trunc_normal_(self.cls_token, std=0.02)
         nn.init.trunc_normal_(self.head.weight, std=0.02)
         nn.init.zeros_(self.head.bias)
+        env = os.environ.get("VIT_GRAD_CKPT")
+        self.grad_ckpt = (env == "1") if env in ("0", "1") else dim >= 1024  # not saved in cfg
 
     def preprocess(self, x):
         """Upsample (bilinear) to the model resolution and apply ImageNet normalisation.
@@ -215,8 +227,9 @@ class ViT(nn.Module):
     def forward(self, x):
         x = self.patch_embed(self.preprocess(x))
         x = torch.cat([self.cls_token.expand(x.shape[0], -1, -1), x], dim=1) + self.pos_embed
+        use_ckpt = getattr(self, "grad_ckpt", False) and self.training and torch.is_grad_enabled()
         for b in self.blocks:
-            x = b(x)
+            x = checkpoint(b, x, use_reentrant=False) if use_ckpt else b(x)
         return self.head(self.norm(x[:, 0]))
 
     def arch(self):

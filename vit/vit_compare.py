@@ -22,7 +22,10 @@ import json
 import os
 import statistics
 
-TOTAL = 12 * (768 + 768 + 3072) + 768
+MODELS = {  # --model: (dense tag, depth, dim, mlp, folder prefix)
+    "base": ("vit-base", 12, 768, 3072, "vit"),
+    "large": ("vit-large", 24, 1024, 4096, "vitl")}
+TOTAL = 12 * (768 + 768 + 3072) + 768  # set in main() from --model
 ALL_METRICS = {  # key: (label, source, decimals)
     "nll": ("NLL", "test", 2), "ece": ("ECE", "test", 2), "adaece": ("AdaECE", "test", 2),
     "acc": ("Acc", "test", 2),
@@ -68,6 +71,8 @@ def main():
     ap.add_argument("--out", default="results")
     ap.add_argument("--table", default="rq1", choices=["rq1", "posthoc"],
                     help="rq1: NLL, ECE, AdaECE, Acc | posthoc: TS-/IR-ECE and -AdaECE")
+    ap.add_argument("--model", default="base", choices=list(MODELS),
+                    help="base: runs/vit_* | large: runs/vitl_* (ViT-L/16)")
     ap.add_argument("--no-dense", action="store_true", help="hide the dense (0%%) row")
     ap.add_argument("--posthoc-fit", default="testcv", choices=["val", "testcv"],
                     help="posthoc table: TS / IR fitted on validation (posthoc.json) or by 2-fold "
@@ -77,19 +82,21 @@ def main():
                          "'' = old runs with SB-ECE on training batches")
     args = ap.parse_args()
     METRICS[:] = [(k, *ALL_METRICS[k]) for k in TABLES[args.table]]
-    global PSFX
+    global PSFX, TOTAL
+    dense_tag, depth, dim, mlp, pre = MODELS[args.model]
+    TOTAL = depth * (dim + dim + mlp) + dim
     PSFX = "_testcv" if args.posthoc_fit == "testcv" else ""
     ds = args.dataset
-    sel = load(f"runs/vit_prune/{ds}/beta_selection_seed0.json")["levels"]
+    sel = load(f"runs/{pre}_prune/{ds}/beta_selection_seed0.json")["levels"]
     levels = sorted(int(t) for t in sel)
 
     rows, no_ph = [], []
-    arch_name, dense_tag = "vit", "vit-base"
+    arch_name = "vit" if args.model == "base" else "vitl"
     if not args.no_dense:
         druns = []
         for s in args.seeds:
-            p = f"runs/vit_dense/{ds}_{dense_tag}_seed{s}_metrics.json"
-            ph = f"runs/vit_dense/{ds}_{dense_tag}_seed{s}_posthoc{PSFX}.json"
+            p = f"runs/{pre}_dense/{ds}_{dense_tag}_seed{s}_metrics.json"
+            ph = f"runs/{pre}_dense/{ds}_{dense_tag}_seed{s}_posthoc{PSFX}.json"
             if os.path.exists(p):
                 m = load(p)
                 m["_posthoc"] = load(ph) if os.path.exists(ph) else None
@@ -98,7 +105,7 @@ def main():
                 m = {"test": q["raw"], "test_ts": q["ts"], "_posthoc": q}
             else:
                 print(f"missing dense seed {s}: {p} -> python posthoc_eval.py --dense "
-                      f"runs/vit_dense/{ds}_{dense_tag}_seed{s}.pt")
+                      f"runs/{pre}_dense/{ds}_{dense_tag}_seed{s}.pt")
                 continue
             if m["_posthoc"] is None:
                 no_ph.append(ph)
@@ -117,7 +124,7 @@ def main():
                           ("ours", f"ours_b{b}_seed{{s}}/f{{t}}_brec{b}{args.ours_suffix}")):
             runs = []
             for s in args.seeds:
-                p = os.path.join("runs/vit_ft", ds, sub.format(s=s, t=t), "metrics.json")
+                p = os.path.join(f"runs/{pre}_ft", ds, sub.format(s=s, t=t), "metrics.json")
                 if os.path.exists(p):
                     m = load(p)
                     ph = os.path.join(os.path.dirname(p), f"posthoc{PSFX}.json")
@@ -169,7 +176,7 @@ def main():
           + ("both fitted by 2-fold cross-fitting on the test set)" if PSFX else "both fitted on validation, evaluated on test)"))
     if no_ph and args.table == "posthoc":
         print(f"\nIR columns incomplete: {len(no_ph)} runs have no posthoc results -> "
-              f"python posthoc_eval.py --root runs/vit_ft/{ds} --dense runs/vit_dense/{ds}_{dense_tag}_seed*.pt"
+              f"python posthoc_eval.py --root runs/{pre}_ft/{ds} --dense runs/{pre}_dense/{ds}_{dense_tag}_seed*.pt"
               + (" --fit-on testcv" if PSFX else ""))
 
     os.makedirs(args.out, exist_ok=True)

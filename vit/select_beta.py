@@ -115,6 +115,7 @@ def main():
     if args.ft_script and result:
         ds = os.path.basename(os.path.normpath(args.prune_dir))
         ft_root = os.path.join(os.path.dirname(os.path.dirname(os.path.normpath(args.prune_dir))),
+                               "vitl_ft" if "vitl_prune" in args.prune_dir else
                                "vit_ft" if "vit_prune" in args.prune_dir else "ft", ds)
         print("\nfull method (beta_sel = beta_rec = beta*), one command per level:")
         for c, r in result.items():

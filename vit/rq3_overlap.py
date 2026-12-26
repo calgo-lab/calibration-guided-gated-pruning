@@ -82,6 +82,7 @@ def unit_sizes(dense_ck):
 
 
 VIT_SIZES = {"attn_in": 768, "mlp_in": 768, "mid": 3072, "fin": 768}   # ViT-B/16
+VITL_SIZES = {"attn_in": 1024, "mlp_in": 1024, "mid": 4096, "fin": 1024}  # ViT-L/16 (24 blocks)
 R50_BLOCKS = [3, 4, 6, 3]                                              # ResNet-50 bottlenecks per stage
 
 
@@ -89,7 +90,9 @@ def fixed_sizes(units):
     """Original unit sizes for ViT-B/16 and ResNet-50 (no dense checkpoint needed)."""
     kinds = {u[0] for u in units}
     if "attn_in" in kinds:
-        return {(k, None if i is None else int(i)): VIT_SIZES[k] for k, i in units}
+        depth = 1 + max(int(i) for k, i in units if i is not None)
+        S = VITL_SIZES if depth == 24 else VIT_SIZES
+        return {(k, None if i is None else int(i)): S[k] for k, i in units}
     if "c1" in kinds:
         widths = [64 * 2 ** st for st, n in enumerate(R50_BLOCKS) for _ in range(n)]
         return {(k, int(i)): widths[int(i)] for k, i in units}
