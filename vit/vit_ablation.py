@@ -32,7 +32,7 @@ ALL_METRICS = {  # key: (label, source, decimals)
     "ts_ece": ("TS-ECE", "test_ts", 2), "ts_adaece": ("TS-AdaECE", "test_ts", 2),
     "ir_ece": ("IR-ECE", "ir", 2), "ir_adaece": ("IR-AdaECE", "ir", 2)}
 TABLES = {"rq1": ["nll", "ece", "adaece", "acc"],
-          "posthoc": ["ts_ece", "ts_adaece", "ir_ece", "ir_adaece"]}
+          "posthoc": ["ece", "adaece", "ts_ece", "ts_adaece", "ir_ece", "ir_adaece"]}
 
 
 def load(p):
@@ -42,6 +42,8 @@ def load(p):
 
 def value(m, key, src):
     k = key[3:] if key[:3] in ("ts_", "ir_") else key
+    if src == "test_ts":  # TS only from the post-hoc file (never the val-fitted TS of metrics.json)
+        return (m.get("_posthoc") or {}).get("ts", {}).get(k)
     if src == "ir":
         return (m.get("_posthoc") or {}).get("ir", {}).get(k)
     return m.get(src, {}).get(k)
@@ -61,6 +63,7 @@ def main():
                          "(current method); '' = old runs with SB-ECE on training batches")
     ap.add_argument("--with-ns", action="store_true", help="also show NS rows (ViT has no NS runs)")
     ap.add_argument("--arch", default="vit", help="only used in the output file name (wrn / resnet56)")
+    ap.add_argument("--posthoc-fit", default="testcv", choices=["val", "testcv"])
     ap.add_argument("--out", default="results")
     args = ap.parse_args()
     ds, L, B = args.dataset, args.level, args.beta
@@ -87,7 +90,7 @@ def main():
                 missing.append(d)
                 continue
             m = load(mj)
-            ph = os.path.join(d, "posthoc.json")
+            ph = os.path.join(d, "posthoc_testcv.json" if args.posthoc_fit == "testcv" else "posthoc.json")
             m["_posthoc"] = load(ph) if os.path.exists(ph) else None
             runs.append(m)
         row = {"cell": name, "sel": sel, "rec": rec, "n": len(runs)}
@@ -124,7 +127,7 @@ def main():
             print("  ", d)
     if args.table == "posthoc" and any(r[k] is None for r in rows if r["n"] for k in ("ir_ece",)):
         print(f"\nIR columns need posthoc_eval.py on these folders, e.g.:\n"
-              f"  python posthoc_eval.py --root {args.ab_root}/{ds}")
+              f"  python posthoc_eval.py --root {args.ab_root}/{ds} --fit-on {args.posthoc_fit}")
 
     # files
     os.makedirs(args.out, exist_ok=True)
@@ -136,8 +139,8 @@ def main():
     best = {}
     for key, _, _, d in metrics:
         vals = [round(r[key], d) for r in rows if r[key] is not None]
-        if vals:
-            best[key] = max(vals) if key == "acc" else min(vals)
+        if vals and key != "acc":  # bold only calibration metrics, never accuracy
+            best[key] = min(vals)
     ck, cx = r"\checkmark", r"$\times$"
     names = {"GD": "GD", "Selection only": r"Ours w/o calib.\ recovery",
              "Recovery only": r"GD + calib.\ recovery", "Ours (both)": "Ours (full)",
@@ -149,9 +152,16 @@ def main():
             "ece": (r"ECE $\downarrow$", r"(\%)"), "adaece": (r"AdaECE $\downarrow$", r"(\%)"),
             "ts_ece": (r"TS-ECE $\downarrow$", r"(\%)"), "ts_adaece": (r"TS-AdaECE $\downarrow$", r"(\%)"),
             "ir_ece": (r"IR-ECE $\downarrow$", r"(\%)"), "ir_adaece": (r"IR-AdaECE $\downarrow$", r"(\%)")}
-    tex = [r"\begin{tabular}{l c c" + " c" * len(order) + "}", r"\toprule",
-           r"Configuration & Calib. & Calib. & " + " & ".join(head[k][0] for k in order) + r" \\",
-           r" & selection & recovery & " + " & ".join(head[k][1] for k in order) + r" \\", r"\midrule"]
+    if args.table == "posthoc":  # grouped header as in the RQ4 table: Uncalibrated | TS | IR
+        tex = [r"\begin{tabular}{l c c cc cc cc}", r"\toprule",
+               r"Configuration & Calib. & Calib. & \multicolumn{2}{c}{Uncalibrated} & \multicolumn{2}{c}{TS} "
+               r"& \multicolumn{2}{c}{IR} \\",
+               r"\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}",
+               r" & selection & recovery & ECE & AdaECE & ECE & AdaECE & ECE & AdaECE \\", r"\midrule"]
+    else:
+        tex = [r"\begin{tabular}{l c c" + " c" * len(order) + "}", r"\toprule",
+               r"Configuration & Calib. & Calib. & " + " & ".join(head[k][0] for k in order) + r" \\",
+               r" & selection & recovery & " + " & ".join(head[k][1] for k in order) + r" \\", r"\midrule"]
     for r in rows:
         if r["cell"] in block_start and r is not rows[0]:
             tex.append(r"\midrule")
